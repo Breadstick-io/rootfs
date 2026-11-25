@@ -263,6 +263,20 @@ chmod 1777 "$R/tmp"; chmod 0700 "$R/root"
 cp -r /etc/breadstick/nix "$R/etc/breadstick/nix"
 cp /etc/nixos/configuration.nix "$R/etc/nixos/configuration.nix"
 : > "$R/etc/NIXOS"
+# /etc as the first activation would link it (NixOS's setup-etc: /etc/static is the system's etc, a folder there is a
+# folder here, anything else a link through /etc/static; entries the system copies with their own mode are left to the
+# first boot). make-disk-image's route has the same from nixos-install; without it the disk has no /etc/nix/nix.conf
+# for the publish check (AutoBuild deploy/nix-conf-check.py) to read.
+ETC=$(readlink -f "$SYS/etc")
+ln -sfn "$ETC" "$R/etc/static"
+( cd "$ETC" && find . -mindepth 1 ) | while IFS= read -r e; do
+  e=${e#./}
+  case "$e" in *.mode|*.uid|*.gid) continue ;; esac
+  [ -e "$ETC/$e.mode" ] && continue
+  if [ -d "$ETC/$e" ] && [ ! -L "$ETC/$e" ]; then mkdir -p "$R/etc/$e"
+  elif [ ! -e "$R/etc/$e" ] && [ ! -L "$R/etc/$e" ]; then mkdir -p "$(dirname "$R/etc/$e")"; ln -s "/etc/static/$e" "$R/etc/$e"; fi
+done
+[ -L "$R/etc/nix/nix.conf" ] || { echo "ERROR: the VM tree has no /etc/nix/nix.conf" >&2; exit 1; }
 # The disk: this host's mkfs.ext4 from the same nixpkgs; the tree's size and a tenth more, 1 GiB free (as
 # make-disk-image's additionalSpace), and an inode for every file with room to spare.
 E2=$(nix-build "$NP_PATH" -A e2fsprogs.bin --no-out-link 2>/dev/null || nix-build "$NP_PATH" -A e2fsprogs --no-out-link)
